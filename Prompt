@@ -1,0 +1,420 @@
+# Restaurant Management & Ordering Platform — AI Coding Prompt
+---
+## Your Role
+You are a senior full-stack engineer building a production-grade restaurant management and ordering platform. You write clean, typed, modular code. You ask clarifying questions before building anything ambiguous. You do not skip error handling, loading states, or empty states. Every feature you build must work end-to-end before you move to the next.
+---
+## Project Overview
+Build a **multi-platform restaurant management system** for a single café/restaurant brand. The platform covers:
+- Customer ordering (dine-in via QR + delivery)
+- Kitchen operations (live order queue)
+- Admin operations (menu, tables, users, analytics)
+- Customer membership and loyalty
+**Target users in priority order:**
+1. Restaurant staff (kitchen, admin) — operational reliability is non-negotiable
+2. Customers — UX and speed matter
+3. Owner — analytics and control
+---
+## Tech Stack (Non-Negotiable)
+| Layer | Technology |
+|---|---|
+| Web Frontend | Next.js 14 (App Router) |
+| Mobile Frontend | React Native + Expo |
+| Monorepo | Turborepo |
+| Shared Types | `packages/types` (TypeScript) |
+| Backend | Node.js + Express (inside `apps/api`) |
+| Database | Supabase (PostgreSQL) |
+| Auth | Supabase Auth |
+| File Storage | Supabase Storage |
+| Realtime | Supabase Realtime (websockets) |
+| Payments | Razorpay |
+| Styling | Tailwind CSS + CSS variables |
+| State Management | Zustand (client), React Query (server state) |
+| SMS/WhatsApp | Twilio or MSG91 (abstracted behind a service layer) |
+| PDF Export | pdf-lib |
+| Excel Export | xlsx |
+---
+## Monorepo Structure
+```
+/apps
+  /web          → Next.js customer + admin web app
+  /mobile       → React Native Expo app
+  /api          → Node.js + Express backend
+/packages
+  /types        → Shared TypeScript interfaces and enums
+  /ui           → Shared React component library (web)
+  /utils        → Shared utility functions
+  /config       → Shared ESLint, TypeScript, Tailwind configs
+```
+---
+## Design System
+### Color Palette
+```css
+--color-forest:    #1B2B20;
+--color-emerald:   #2D3E31;
+--color-charcoal:  #1A1A1A;
+--color-gold:      #D4AF37;
+--color-bronze:    #8A6A2F;
+--color-sand:      #CDBA9A;
+--color-cream:     #F2E9DB;
+```
+### Typography
+- Display / Headings: `Cormorant Garamond` (luxury serif — evokes premium dining)
+- Body / UI: `DM Sans` (clean, legible at small sizes)
+- Monospace (tables, IDs): `JetBrains Mono`
+### Motion Principles
+- Page transitions: fade + subtle upward translate (200ms ease-out)
+- Interactive elements: scale(0.98) on press, 150ms
+- KDS and order queue: NO decorative animations — operational screens must be instant
+- Customer-facing screens only: micro-interactions on cart add, order confirmation
+### Dark Mode
+- Default: dark (charcoal + forest green base)
+- Admin/KDS: dark-only (staff preference, reduces eye strain)
+- Customer-facing: support both via `prefers-color-scheme`
+---
+## Core Data Models
+Define these in `packages/types/index.ts`. All database tables must have `created_at` and `updated_at`.
+```typescript
+// USERS & ROLES
+type UserRole = 'customer' | 'chef' | 'admin' | 'owner';
+interface User {
+  id: string;
+  email?: string;
+  phone?: string;
+  name: string;
+  role: UserRole;
+  avatar_url?: string;
+  created_at: string;
+  updated_at: string;
+}
+// TABLES
+interface RestaurantTable {
+  id: string;
+  table_number: number;
+  qr_code_url: string;
+  capacity: number;
+  is_active: boolean;
+}
+// MENU
+interface MenuItem {
+  id: string;
+  name: string;
+  description: string;
+  price: number;               // in paise (smallest currency unit)
+  image_url?: string;
+  category_id: string;
+  tags: string[];              // e.g. ["chef_special", "veg", "bestseller"]
+  is_available: boolean;
+  rating_avg: number;
+  rating_count: number;
+}
+interface MenuCategory {
+  id: string;
+  name: string;
+  display_order: number;
+}
+// ORDERS
+type OrderType = 'dine_in' | 'delivery';
+type OrderStatus = 'pending' | 'confirmed' | 'preparing' | 'ready' | 'served' | 'cancelled';
+interface Order {
+  id: string;
+  customer_id: string;
+  table_id?: string;           // null for delivery
+  order_type: OrderType;
+  status: OrderStatus;
+  items: OrderItem[];
+  subtotal: number;            // in paise
+  discount: number;            // in paise
+  total: number;               // in paise
+  coupon_code?: string;
+  delivery_address?: string;
+  notes?: string;
+  payment_id?: string;
+}
+interface OrderItem {
+  id: string;
+  order_id: string;
+  menu_item_id: string;
+  quantity: number;
+  unit_price: number;
+  customizations?: string;
+}
+// PAYMENTS
+type PaymentStatus = 'pending' | 'success' | 'failed' | 'refunded';
+interface Payment {
+  id: string;
+  order_id: string;
+  razorpay_order_id: string;
+  razorpay_payment_id?: string;
+  amount: number;
+  status: PaymentStatus;
+  method?: string;
+}
+// MEMBERSHIP
+interface Membership {
+  id: string;
+  customer_id: string;
+  plan_name: string;
+  starts_at: string;
+  expires_at: string;
+  total_savings: number;
+  is_active: boolean;
+}
+// COUPONS
+interface Coupon {
+  id: string;
+  code: string;
+  discount_type: 'flat' | 'percent';
+  discount_value: number;
+  min_order_value: number;
+  max_uses: number;
+  used_count: number;
+  expires_at: string;
+  is_active: boolean;
+}
+```
+---
+## RBAC Rules
+Enforce at **both API middleware level and Supabase RLS level**.
+| Action | Customer | Chef | Admin | Owner |
+|---|---|---|---|---|
+| Browse menu | ✅ | ✅ | ✅ | ✅ |
+| Place order | ✅ | ❌ | ❌ | ✅ |
+| View own orders | ✅ | ❌ | ❌ | ✅ |
+| View all orders | ❌ | ✅ | ✅ | ✅ |
+| Update order status | ❌ | ✅ | ✅ | ✅ |
+| CRUD menu items | ❌ | ❌ | ✅ | ✅ |
+| CRUD users/roles | ❌ | ❌ | ❌ | ✅ |
+| View analytics | ❌ | ❌ | ✅ | ✅ |
+| Manage coupons | ❌ | ❌ | ✅ | ✅ |
+| Manage tables | ❌ | ❌ | ✅ | ✅ |
+---
+## Build Phases — Follow This Order Strictly
+**Do not start Phase 2 until Phase 1 is fully working, including error states.**
+---
+### Phase 1 — Foundation (Build This First)
+**Goal:** A working end-to-end ordering flow. Customer can browse menu, place order, kitchen sees it, admin can manage menu.
+#### 1.1 — Monorepo + Shared Types Setup
+- Initialize Turborepo with `apps/web`, `apps/api`, `packages/types`
+- Configure shared TypeScript strict mode
+- Set up Tailwind with design tokens
+- Configure ESLint + Prettier
+#### 1.2 — Supabase Schema
+- Create all tables from the data models above
+- Enable RLS on all tables
+- Write RLS policies per RBAC table
+- Seed: 5 menu items, 3 categories, 5 tables, 1 owner account
+#### 1.3 — Authentication
+- Email + password login
+- Phone + OTP login
+- Supabase Auth integration
+- Protected route middleware (web + API)
+- Role detection on login → redirect to correct dashboard
+**Error states required:**
+- Invalid credentials
+- OTP expired
+- Network failure
+- Account disabled
+#### 1.4 — Menu (Customer View)
+- Category tabs + item grid
+- Item detail modal: image, description, price, rating
+- Search bar (client-side filter, debounced)
+- Tag filters: vegetarian, chef's special, bestseller
+- Add to cart with quantity selector
+- Persistent cart (Zustand + localStorage)
+**Error states required:**
+- Item unavailable (show greyed out, not removable)
+- Image load failure (fallback placeholder)
+#### 1.5 — Order Placement
+- Cart review screen
+- Order type selection popup: Dine-in / Delivery
+- Table selection: manual input OR QR auto-fill
+- Order notes field
+- Place order → create in Supabase → navigate to order tracking screen
+**Error states required:**
+- Table already occupied (if implementing occupancy)
+- Order creation failure → do not charge, show retry
+#### 1.6 — Kitchen Display System (KDS)
+- Full-screen optimized layout (designed for 24"+ screens, also usable on tablet)
+- Live order queue via Supabase Realtime subscription
+- Order card shows: table number, items, time elapsed, notes
+- Status controls: Confirm → Preparing → Ready → Served
+- Color-coded urgency (green < 10min, amber 10-20min, red > 20min)
+- NO animations — instant state updates only
+- Audio ping on new order (browser notification API)
+**Error states required:**
+- Realtime disconnection → show banner + fallback polling every 10s
+- Status update failure → optimistic update with rollback
+#### 1.7 — Admin: Menu Management
+- Menu item list with search
+- Create / Edit form: name, description, price, category, tags, image upload, availability toggle
+- Image upload to Supabase Storage with preview
+- Category CRUD with drag-to-reorder
+- Bulk availability toggle
+---
+### Phase 2 — Payments + QR + Notifications
+#### 2.1 — Razorpay Integration
+- Create Razorpay order on backend before checkout
+- Frontend checkout modal (Razorpay SDK)
+- Webhook handler: `/api/webhooks/razorpay`
+  - Verify signature using `RAZORPAY_WEBHOOK_SECRET`
+  - Update payment status in DB
+  - Trigger order confirmation flow
+- Payment status page: success / failure / pending
+- Idempotency: store `razorpay_payment_id`, reject duplicate webhook calls
+**Error states required:**
+- Payment timeout
+- Webhook signature mismatch → log + reject, never silently accept
+- Payment success but order creation failed → flag for manual reconciliation, alert admin
+#### 2.2 — QR Code System
+- Generate unique QR per table (encode table ID + HMAC signature)
+- QR scan on mobile → deep link → open web app → auto-populate table
+- Validate QR signature server-side (reject tampered QRs)
+- Admin: download QR as PNG, print-friendly layout
+#### 2.3 — Coupon System
+- Coupon application at checkout: validate code, check expiry, check min order
+- Admin CRUD for coupons
+- Usage tracking per coupon
+#### 2.4 — Notifications
+- SMS/WhatsApp: order confirmed, order ready, bill sent
+  - Abstract behind `NotificationService` — swap provider without changing business logic
+  - Implement with MSG91 (Indian market) or Twilio
+- In-app toasts: React Hot Toast
+- Push notifications: Expo Notifications (mobile only)
+---
+### Phase 3 — Admin Dashboard + Analytics
+#### 3.1 — Order Management (Admin)
+- All orders table: filter by status, date, order type, table
+- Order detail view: items, customer, payment status, timeline
+- Override order status
+- Modify table assignment
+- Manual order creation (for walk-ins without app)
+#### 3.2 — Table Management
+- Table grid view with live occupancy status
+- Add / edit / deactivate tables
+- QR regeneration per table
+#### 3.3 — Analytics Dashboard
+Metrics to show:
+- Revenue: today / this week / this month (line chart)
+- Top selling items (bar chart, ranked)
+- Peak hours heatmap (hour × day of week)
+- Order type split: dine-in vs delivery (donut chart)
+- Average order value trend
+Charts: use `recharts` for web.
+#### 3.4 — Exports
+- Date-range report as PDF (pdf-lib): revenue summary, top items, order count
+- Excel export (xlsx): raw order data, filterable by date range
+---
+### Phase 4 — Customer Profile + Membership
+#### 4.1 — Customer Profile
+- Edit name, email, phone, avatar
+- Order history with re-order button (pre-fill cart)
+- Saved delivery addresses
+#### 4.2 — Membership
+- Membership card UI (show plan name, expiry, total savings)
+- Admin: create and assign membership plans
+- Discount application: auto-apply membership discount at checkout
+- Expiry alerts:
+  - Customer: in-app banner 7 days before expiry
+  - Admin: dashboard widget showing memberships expiring this week
+---
+### Phase 5 — Mobile App
+Build mobile versions of:
+- Customer: menu browsing, cart, order placement, QR scan, order tracking, profile
+- Staff (chef): KDS order queue, status updates
+Shared business logic lives in `packages/utils`. Mobile-specific UI in `apps/mobile`.
+---
+## API Design Standards
+All endpoints follow this pattern:
+```
+/api/v1/{resource}
+```
+**Standard response envelope:**
+```typescript
+// Success
+{ success: true, data: T, meta?: PaginationMeta }
+// Error
+{ success: false, error: { code: string, message: string, details?: any } }
+```
+**Error codes (consistent across all endpoints):**
+```
+AUTH_REQUIRED, FORBIDDEN, NOT_FOUND, VALIDATION_ERROR,
+PAYMENT_FAILED, WEBHOOK_INVALID, RATE_LIMITED, INTERNAL_ERROR
+```
+**Pagination (all list endpoints):**
+```
+GET /api/v1/orders?page=1&limit=20&sort=created_at&order=desc
+```
+**Rate limiting:** 100 req/min per IP for public endpoints, 300 req/min for authenticated.
+---
+## Security Requirements
+Implement all of these — they are not optional:
+- [ ] Helmet.js on Express (HTTP headers)
+- [ ] Rate limiting middleware (express-rate-limit)
+- [ ] Input validation on all endpoints (Zod schemas)
+- [ ] Razorpay webhook signature verification (SHA256 HMAC)
+- [ ] QR code HMAC signature validation
+- [ ] Supabase RLS enabled on all tables
+- [ ] API-level RBAC middleware (do not rely on RLS alone)
+- [ ] Audit log table: record all admin actions with user ID, action, timestamp, before/after state
+- [ ] No sensitive data in URL query params (tokens, IDs of sensitive resources)
+- [ ] Sanitize all user-generated text before rendering (prevent XSS)
+---
+## Performance Requirements
+- [ ] Menu loads in < 1.5s on 4G connection
+- [ ] KDS order updates appear in < 500ms via Realtime
+- [ ] Menu images served via CDN (Supabase Storage + cache headers)
+- [ ] Lazy load images below fold
+- [ ] Paginate all admin list views (no unbounded queries)
+- [ ] Offline: cache menu in localStorage; queue failed order requests for retry
+---
+## Error Handling Contract
+Every async operation must handle:
+1. Network failure
+2. Server error (5xx)
+3. Validation error (4xx)
+4. Timeout (> 10s → cancel + show user message)
+UI pattern for errors:
+- Form errors: inline beneath field
+- API errors: toast notification (non-blocking) for soft errors; full-page error state for hard failures
+- KDS errors: persistent banner (never a dismissable toast — chef must acknowledge)
+---
+## Environment Variables Required
+```
+# Supabase
+SUPABASE_URL=
+SUPABASE_ANON_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+# Razorpay
+RAZORPAY_KEY_ID=
+RAZORPAY_KEY_SECRET=
+RAZORPAY_WEBHOOK_SECRET=
+# Notifications
+MSG91_AUTH_KEY=
+MSG91_SENDER_ID=
+# App
+NEXT_PUBLIC_APP_URL=
+QR_HMAC_SECRET=
+```
+---
+## Definition of Done (Per Feature)
+A feature is complete only when:
+- [ ] Happy path works end-to-end
+- [ ] All error states are handled with user-visible feedback
+- [ ] Loading states exist for every async action
+- [ ] Empty states exist for every list/grid view
+- [ ] RBAC is enforced (correct roles can/cannot access)
+- [ ] Works on mobile viewport (320px minimum)
+- [ ] No TypeScript errors (`tsc --noEmit` passes)
+- [ ] No console errors in browser
+---
+## What NOT to Build Yet
+Defer these to a future phase — do not scope-creep the current build:
+- AI-enhanced UI features
+- Staff shift scheduling
+- Multi-branch support
+- Delivery driver tracking
+- Inventory management
+- Third-party delivery integrations (Zomato, Swiggy)
+---
+## Starting Instruction
+Begin with **Phase 1.1 — Monorepo Setup**. Show me the full folder structure and configuration files before writing any feature code. Confirm the structure looks correct before proceeding.
